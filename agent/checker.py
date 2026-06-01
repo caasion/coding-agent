@@ -1,11 +1,13 @@
 import json
 
+from opentelemetry import trace
 from respan_tracing import task
 
 from .llm import LLMClient
+from .prompt_manager import get_prompt
 from .tools import git_diff
 
-SYSTEM_PROMPT = """You are a code reviewer. You will be given the original task and a git diff of all changes made by an autonomous coding agent.
+FALLBACK_SYSTEM_PROMPT = """You are a code reviewer. You will be given the original task and a git diff of all changes made by an autonomous coding agent.
 Your job is to assess whether the changes correctly and completely address the task.
 
 Return ONLY a JSON object with these fields:
@@ -39,7 +41,16 @@ class Checker:
             f"## Executor summary\n{executor_summary}"
         )
 
-        raw = self.llm.complete(system=SYSTEM_PROMPT, user_message=user_message, max_tokens=2048)
+        try:
+            template = get_prompt("coding-agent/self-checker")
+            system_prompt = template.format(task=task, git_diff=diff)
+            span = trace.get_current_span()
+            span.set_attribute("prompt.id", template.prompt_id)
+            span.set_attribute("prompt.version", template.version)
+        except Exception:
+            system_prompt = FALLBACK_SYSTEM_PROMPT
+
+        raw = self.llm.complete(system=system_prompt, user_message=user_message, max_tokens=2048)
         verdict = _parse_json_response(raw)
         if verdict is None:
             verdict = {

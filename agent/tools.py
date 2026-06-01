@@ -29,6 +29,7 @@ def run_shell(command: str, cwd: str = ".") -> dict:
             capture_output=True,
             text=True,
             timeout=120,
+            stdin=subprocess.DEVNULL,
             env={**os.environ, "CI": "1"}
         )
         return {

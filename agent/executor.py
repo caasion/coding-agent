@@ -4,11 +4,12 @@ from opentelemetry import trace
 from respan_tracing import task as respan_task
 
 from .llm import LLMClient
+from .prompt_manager import get_prompt
 from .tools import TOOL_MAP
 
 _tracer = trace.get_tracer(__name__)
 
-SYSTEM_PROMPT = """You are executing a specific step in a coding task.
+FALLBACK_SYSTEM_PROMPT = """You are executing a specific step in a coding task.
 You have access to these tools: read_file, write_file, run_shell, git_status, git_diff, git_add, git_commit, list_directory.
 
 Given the current step description and recent history, respond ONLY with a JSON object:
@@ -17,7 +18,14 @@ Given the current step description and recent history, respond ONLY with a JSON 
   "args": {<tool arguments as key-value pairs>}
 }
 
-Be precise. Use exact file paths. Do not explain your reasoning outside the JSON."""
+Be precise. Use exact file paths. Do not explain your reasoning outside the JSON.
+
+IMPORTANT: Shell commands run non-interactively with no stdin. Always use non-interactive flags:
+- npm/npx: use --yes or -y flags (e.g. "npx --yes create-vite my-app --template react")
+- apt: use -y
+- pip: use --no-input
+- git: avoid interactive commands
+Never run a command that requires user input or confirmation prompts."""
 
 MAX_LLM_CALLS = 15
 
@@ -99,8 +107,22 @@ class Executor:
 
     def _execute_step(self, user_message: str) -> tuple[dict, any]:
         try:
+            try:
+                template = get_prompt("coding-agent/executor-step")
+                system_prompt = template.format(
+                    task="(see user message)",
+                    current_step="(see user message)",
+                    recent_history="(see user message)",
+                    last_error="(see user message)",
+                )
+                span = trace.get_current_span()
+                span.set_attribute("prompt.id", template.prompt_id)
+                span.set_attribute("prompt.version", template.version)
+            except Exception:
+                system_prompt = FALLBACK_SYSTEM_PROMPT
+
             raw = self.llm.complete(
-                system=SYSTEM_PROMPT,
+                system=system_prompt,
                 user_message=user_message,
                 max_tokens=4096,
             )

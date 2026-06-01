@@ -1,12 +1,14 @@
 import json
 import os
 
+from opentelemetry import trace
 from respan_tracing import task
 
 from .llm import LLMClient
+from .prompt_manager import get_prompt
 from .tools import list_directory, read_file
 
-SYSTEM_PROMPT = """You are a senior software engineer. You will be given a coding task and the structure of a repository.
+FALLBACK_SYSTEM_PROMPT = """You are a senior software engineer. You will be given a coding task and the structure of a repository.
 Your job is to produce a precise, ordered execution plan to complete the task.
 
 Return ONLY a JSON array of steps. Each step has:
@@ -15,7 +17,9 @@ Return ONLY a JSON array of steps. Each step has:
 - "description": a specific, concrete description of what to do
 
 Be conservative. Prefer small, targeted changes. Do not plan more than 10 steps.
-Do not include any explanation outside the JSON array."""
+Do not include any explanation outside the JSON array.
+
+IMPORTANT: All shell commands run non-interactively (no stdin). When planning shell steps, always specify non-interactive flags (e.g. --yes, -y, --template) so commands never prompt for user input."""
 
 
 class Planner:
@@ -39,7 +43,20 @@ class Planner:
             f"## Key file contents\n{file_contents if file_contents else '(no key files found)'}"
         )
 
-        raw = self.llm.complete(system=SYSTEM_PROMPT, user_message=user_message)
+        try:
+            template = get_prompt("coding-agent/planner")
+            system_prompt = template.format(
+                task=task,
+                repo_structure=repo_structure,
+                file_contents=file_contents if file_contents else "(no key files found)",
+            )
+            span = trace.get_current_span()
+            span.set_attribute("prompt.id", template.prompt_id)
+            span.set_attribute("prompt.version", template.version)
+        except Exception:
+            system_prompt = FALLBACK_SYSTEM_PROMPT
+
+        raw = self.llm.complete(system=system_prompt, user_message=user_message)
         # Strip markdown code fences if present
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1]
