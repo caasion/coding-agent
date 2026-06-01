@@ -1,0 +1,9 @@
+{
+  "users": [
+    {"name": "Alice", "score": 95},
+    {"name": "Bob", "score": 82},
+    {"name": "Charlie", "score": 78},
+    {"name": "Diana", "score": 91},
+    {"name": "Eve", "score": 88}
+  ]
+}
